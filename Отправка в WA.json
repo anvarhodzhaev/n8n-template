@@ -1,0 +1,135 @@
+{
+  "name": "Отправка в WA",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT id, name, whatsapp_id, whatsapp_type, is_active, COALESCE(reminder_min, 240) AS reminder_min\nFROM suppliers\nWHERE is_active = TRUE;",
+        "additionalFields": {}
+      },
+      "id": "21344b25-0df8-481d-b67f-a715e06e1146",
+      "name": "Postgres: Load active suppliers",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        -1872,
+        48
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "qWcNne4vV2K492T1",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "const items = $input.all();\n\nreturn items.map((item) => {\n  const name = item.json.name || '';\n  const message =\n    `Hi${name ? ' ' + name : ''}! Please send your  price list.\\n` ;\n\n  return {\n    json: {\n      ...item.json,       // сохраняем id, whatsapp_id и пр.\n      message_text: message\n    }\n  };\n});"
+      },
+      "id": "34e18ce5-5f4b-4cf6-bf60-84365f7d7aab",
+      "name": "Function: Compose message",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -1520,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.green-api.com/waInstance1105377309/sendMessage/3ad102f797014c57b3bcdde0d375900199b0cbcd179140a99f",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "=chatId",
+              "value": "={{$json.whatsapp_id}}"
+            },
+            {
+              "name": "message",
+              "value": "={{$json.message_text}}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "c2b05468-0425-40cc-a19d-b32514a51e0a",
+      "name": "HTTP: GreenAPI sendMessage",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [
+        -1200,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "send-to-suppliers",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -2112,
+        48
+      ],
+      "id": "4eb46e08-28e3-4934-8eca-a1d289cdc059",
+      "name": "Webhook",
+      "webhookId": "f4569c5b-e2bc-4c2b-b48b-789087da806b"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Postgres: Load active suppliers": {
+      "main": [
+        [
+          {
+            "node": "Function: Compose message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Function: Compose message": {
+      "main": [
+        [
+          {
+            "node": "HTTP: GreenAPI sendMessage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP: GreenAPI sendMessage": {
+      "main": [
+        []
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Postgres: Load active suppliers",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "fb776d1c-3d04-4e7c-a1c9-baa715e63fa9",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "8f79af3387dc507deedc10ee0a5416724cb13a4d3814c3c200f6804c3165ac1c"
+  },
+  "id": "Zdoua90OMN1dMXdD",
+  "tags": []
+}

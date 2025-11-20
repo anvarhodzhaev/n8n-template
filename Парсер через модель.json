@@ -1,0 +1,548 @@
+{
+  "name": "Парсер через модель",
+  "nodes": [
+    {
+      "parameters": {
+        "functionCode": "/**\n * Extract chatId + text from GreenAPI webhook.\n * Works both when payload is under $json.body (Webhook node) and flat in $json.\n */\nconst b = $json.body ?? $json;\n\n// For debugging, you can uncomment:\n// console.log(JSON.stringify(b, null, 2));\n\nconst type = b.typeWebhook || b.type || 'unknown';\n\n// 1) chatId: DM or group\nlet chatId =\n  b?.senderData?.chatId ||       // \"7906...@c.us\"\n  b?.senderData?.groupId ||      // \"...@g.us\"\n  b?.message?.chatId ||          // some payloads\n  b?.chatId ||                   // fallback\n  null;\n\n// 2) text candidates: text, extended text, caption, fallbacks\nlet text =\n  b?.messageData?.textMessageData?.textMessage ||          // regular text\n  b?.messageData?.extendedTextMessageData?.text ||         // extended text\n  b?.messageData?.caption ||                               // caption for media/doc\n  b?.message?.text ||                                      // alt\n  b?.textMessage || b?.messageText ||                      // alt\n  null;\n\n// normalize\nif (typeof text === 'string') {\n  text = text.replace(/\\r/g, '').trim();\n  if (text === '') text = null;\n}\n\n// decide\nif (!chatId || !text) {\n  return [{\n    json: {\n      skip: true,\n      reason: (!chatId && !text) ? 'no chatId and no text' : (!chatId ? 'no chatId' : 'no text'),\n      webhook_type: type\n    }\n  }];\n}\n\nreturn [{\n  json: {\n    skip: false,\n    chatId,\n    raw_text: text,\n    webhook_type: type\n  }\n}];\n"
+      },
+      "id": "77102f47-caa7-4323-995d-3b6a54bfbc05",
+      "name": "Function: Extract chatId & text",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -1552,
+        752
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "={{`\nSELECT \n  id AS supplier_id,\n  name,\n  '${$json.raw_text}'::text AS raw_text,\n  '${$json.chatId}'::text AS chat_id\nFROM public.suppliers\nWHERE lower(trim(whatsapp_id)) = lower(trim('${$json.chatId}'))\nLIMIT 1;\n`}}",
+        "additionalFields": {}
+      },
+      "id": "8ac63cc4-1a96-4eac-bb2d-bdda05679432",
+      "name": "Postgres: Find supplier by whatsapp_id",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        -1248,
+        752
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "qWcNne4vV2K492T1",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{$json.rows[0] ? 1 : 0}}",
+              "operation": "equal"
+            }
+          ]
+        }
+      },
+      "id": "2b50289d-fc7e-4901-933d-7a69686b3fa4",
+      "name": "IF: supplier not found",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -960,
+        752
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "4ead2108-89f7-4f33-a81d-c1bb97c67ff9",
+      "name": "NoOp (unknown supplier)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        -592,
+        560
+      ],
+      "notes": "Можно логировать в отдельную таблицу"
+    },
+    {
+      "parameters": {
+        "table": "positions",
+        "columns": "lot_id,brand,model,capacity_gb,color,region,activation,quantity,unit_price,currency,extras",
+        "additionalFields": {}
+      },
+      "id": "6582c444-ab23-4da6-b856-01c39a1d154a",
+      "name": "Postgres: Insert positions (batch)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 1,
+      "position": [
+        1392,
+        864
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "qWcNne4vV2K492T1",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "functionCode": "// ============================\n//   НАСТРОЙКИ: ВАЛЮТЫ, РЕГИОНЫ\n// ============================\n\nconst CURRENCY_MAP = {\n  '$': 'USD',\n  'usd': 'USD',\n  'eur': 'EUR',\n  '€': 'EUR',\n  'gbp': 'GBP',\n  '£': 'GBP',\n  'jpy': 'JPY',\n  '¥': 'JPY',\n  'aed': 'AED',\n  'dh': 'AED',\n  'د.إ': 'AED',\n  '₽': 'RUB',\n  'rub': 'RUB',\n  'kzt': 'KZT',\n  '₸': 'KZT',\n};\n\nconst REGION_MAP = {\n  'usa': 'USA', 'us': 'USA', 'america': 'USA',\n  'japan': 'JAPAN', 'jp': 'JAPAN',\n  'europe': 'EUROPE', 'eu': 'EUROPE',\n  'uae': 'UAE', 'ae': 'UAE', 'dubai': 'UAE',\n  'india': 'INDIA', 'indian': 'INDIA', 'in': 'INDIA',\n  'hongkong': 'HONGKONG', 'hk': 'HONGKONG', 'hg': 'HONGKONG',\n  'korea': 'KOREA', 'kr': 'KOREA',\n};\n\n// флаг-эмодзи → регион\nconst FLAG_REGION_MAP = {\n  '🇺🇸': 'USA',\n  '🇯🇵': 'JAPAN',\n  '🇪🇺': 'EUROPE',\n  '🇭🇰': 'HONGKONG',\n  '🇰🇷': 'KOREA',\n  '🇦🇪': 'UAE',\n  '🇮🇳': 'INDIA',\n};\n\n// ============================\n//   ЦВЕТА\n// ============================\n\nconst COLOR_MAP = {\n  'black': 'Black', 'blk': 'Black',\n  'white': 'White', 'wht': 'White',\n  'green': 'Green',\n  'blue': 'Blue',\n  'pink': 'Pink',\n  'gold': 'Gold',\n  'silver': 'Silver',\n  'red': 'Red',\n  'purple': 'Purple',\n  'yellow': 'Yellow',\n  'gray': 'Gray', 'grey': 'Gray',\n  'graphite': 'Graphite',\n  'starlight': 'Starlight',\n  'midnight': 'Midnight',\n  'orange': 'Orange',\n};\n\nconst CAPACITY_RE = /\\b(64|128|256|512|1024)\\s*(gb|g|гб)?\\b|\\b(1|2)\\s*(tb|тб)\\b/i;\n\n// ============================\n//   УТИЛИТЫ\n// ============================\n\nfunction normalizeSpaces(str) {\n  return String(str || '').replace(/\\s+/g, ' ').trim();\n}\n\nfunction detectCurrency(text) {\n  const low = text.toLowerCase();\n  for (const key in CURRENCY_MAP) {\n    if (low.includes(key)) return CURRENCY_MAP[key];\n  }\n  return null;\n}\n\nfunction extractPrice(text) {\n  const m = text.match(/(\\d[\\d\\s]*)(\\$|usd|eur|€|gbp|£|jpy|¥|aed|dh|د\\.إ|₽|rub|kzt|₸)/i);\n  if (!m) return { price: null, currency: null };\n\n  const num = Number(m[1].replace(/\\s+/g, ''));\n  if (!Number.isFinite(num)) return { price: null, currency: null };\n\n  const cur = detectCurrency(m[0]) || 'USD';\n  return { price: num, currency: cur };\n}\n\nfunction extractCapacity(text) {\n  const m = text.match(CAPACITY_RE);\n  if (!m) return null;\n\n  if (m[1]) {\n    return Number(m[1]);\n  }\n  if (m[3] && /tb|тб/i.test(m[4])) {\n    return Number(m[3]) * 1024;\n  }\n  return null;\n}\n\nfunction detectRegion(text) {\n  // 1) по флагу\n  for (const flag in FLAG_REGION_MAP) {\n    if (text.includes(flag)) return FLAG_REGION_MAP[flag];\n  }\n\n  // 2) по тексту\n  const low = text.toLowerCase();\n  for (const key in REGION_MAP) {\n    if (key.length <= 2) {\n      const re = new RegExp(`\\\\b${key}\\\\b`, 'i');\n      if (re.test(low)) return REGION_MAP[key];\n    } else {\n      if (low.includes(key)) return REGION_MAP[key];\n    }\n  }\n  return 'UNKNOWN';\n}\n\nfunction detectActivation(text) {\n  const low = text.toLowerCase();\n  if (/non[- ]?activated|not[- ]?activated|no[- ]?active|not active/i.test(low)) {\n    return 'non-activated';\n  }\n  if (/activated|active/i.test(low)) {\n    return 'activated';\n  }\n  return null;\n}\n\nfunction detectBrandModel(line) {\n  const low = line.toLowerCase();\n\n  // Apple\n  if (low.includes('iphone') || /\\b1[1-9]\\b/.test(low)) {\n    const matchGen = low.match(/\\b(11|12|13|14|15|16|17)\\b/);\n    const gen = matchGen ? Number(matchGen[1]) : null;\n    let suffix = '';\n\n    if (/pro\\s*max|promax|\\bpm\\b/.test(low)) suffix = 'Pro Max';\n    else if (/\\bpro\\b/.test(low)) suffix = 'Pro';\n    else if (/\\bmax\\b/.test(low)) suffix = 'Max';\n    else if (/\\bplus\\b/.test(low)) suffix = 'Plus';\n    else if (/\\bmini\\b/.test(low)) suffix = 'Mini';\n\n    if (gen) {\n      const model = suffix ? `iPhone ${gen} ${suffix}` : `iPhone ${gen}`;\n      return { brand: 'Apple', model };\n    }\n\n    return { brand: 'Apple', model: 'iPhone' };\n  }\n\n  // Samsung\n  if (low.includes('samsung') || /\\b(s[1-9]\\d{0,2}|a[1-9]\\d{0,2})\\b/.test(low)) {\n    return { brand: 'Samsung', model: normalizeSamsungModel(line) };\n  }\n\n  return { brand: null, model: null };\n}\n\nfunction normalizeAppleModel(raw) {\n  const low = raw.toLowerCase();\n  const matchGen = low.match(/\\b(11|12|13|14|15|16|17)\\b/);\n  if (!matchGen) return null;\n  const gen = matchGen[1];\n\n  const sufMatch = low.match(/\\b(pro\\s*max|promax|pro|max|plus|mini)\\b/);\n  const suf = sufMatch ? sufMatch[1].replace(/\\s+/g, ' ') : '';\n\n  let suffix = '';\n  if (suf === 'promax' || suf === 'pro max' || suf === 'pm') suffix = 'Pro Max';\n  else if (suf === 'pro') suffix = 'Pro';\n  else if (suf === 'max') suffix = 'Max';\n  else if (suf === 'plus') suffix = 'Plus';\n  else if (suf === 'mini') suffix = 'Mini';\n\n  return suffix ? `iPhone ${gen} ${suffix}` : `iPhone ${gen}`;\n}\n\nfunction normalizeSamsungModel(raw) {\n  const low = raw.toLowerCase();\n  let model = null;\n\n  const m = low.match(/\\b(s|a|note)\\s*([0-9]{1,3})\\b/i);\n  if (m) {\n    const series = m[1].toUpperCase();\n    const num = m[2];\n    model = `Galaxy ${series}${num}`;\n  }\n\n  return model || raw.trim();\n}\n\nfunction detectColor(line) {\n  const low = line.toLowerCase();\n  for (const key in COLOR_MAP) {\n    if (low.includes(key)) return COLOR_MAP[key];\n  }\n  return null;\n}\n\nfunction extractCount(line) {\n  const m = line.match(/(\\d+)\\s*$/);\n  if (!m) return 1;\n  const n = Number(m[1]);\n  return Number.isFinite(n) && n > 0 ? n : 1;\n}\n\nfunction isMainLine(line) {\n  return (\n    /iphone|samsung/i.test(line) ||\n    (/\\b(11|12|13|14|15|16|17)\\b/.test(line) &&\n      /gb|gб|\\d+\\s*\\$|\\d+\\s*(usd|eur|€|₽|rub|kzt|₸|aed|dh|د\\.إ)/i.test(line))\n  );\n}\n\n// ============================\n//   ГЛАВНАЯ ЛОГИКА ПАРСЕРА\n// ============================\n\nconst lot = $json;\nconst lotText = lot.raw_text || lot.text || lot.body || '';\nconst lotId = lot.id || lot.lot_id || null;\n\nconst lines = String(lotText)\n  .replace(/\\r/g, '\\n')\n  .split('\\n')\n  .map((l) => l.trim())\n  .filter((l) => l.length > 0 && !/^[-─]{3,}$/.test(l));\n\nconst fullText = lines.join(' ');\nconst region = detectRegion(fullText);\nconst activationRaw = detectActivation(fullText);\nconst activationSafe = activationRaw || 'unknown';\n\nlet mainIndexes = [];\nfor (let i = 0; i < lines.length; i++) {\n  if (isMainLine(lines[i])) mainIndexes.push(i);\n}\nif (mainIndexes.length === 0 && lines.length > 0) {\n  mainIndexes = [0];\n}\n\nconst positions = [];\n\nfor (let h = 0; h < mainIndexes.length; h++) {\n  const start = mainIndexes[h];\n  const end = h + 1 < mainIndexes.length ? mainIndexes[h + 1] : lines.length;\n\n  const mainLine = lines[start];\n\n  let { brand, model } = detectBrandModel(mainLine);\n  if (!brand || !model) {\n    const appleModel = normalizeAppleModel(mainLine);\n    if (appleModel) {\n      brand = 'Apple';\n      model = appleModel;\n    } else {\n      const samsungModel = normalizeSamsungModel(mainLine);\n      if (samsungModel) {\n        brand = 'Samsung';\n        model = samsungModel;\n      }\n    }\n  }\n\n  const { price, currency } = extractPrice(mainLine);\n  const capacity = extractCapacity(mainLine);\n\n  let blockHasPositions = false;\n\n  for (let i = start + 1; i < end; i++) {\n    const line = lines[i];\n    if (!line) continue;\n\n    const color = detectColor(line);\n    if (!color) continue;\n\n    const qty = extractCount(line);\n\n    positions.push({\n      lot_id: lotId,\n      brand: brand || null,\n      model: model || null,\n      color,\n      capacity_gb: capacity || null,\n      quantity: qty,\n      unit_price: price || null,    // 👈 имя как в БД\n      currency: currency || null,\n      region,\n      activation: activationSafe,\n      raw_line: line,\n    });\n\n    blockHasPositions = true;\n  }\n\n  if (!blockHasPositions) {\n    positions.push({\n      lot_id: lotId,\n      brand: brand || null,\n      model: model || null,\n      color: null,\n      capacity_gb: capacity || null,\n      quantity: 1,\n      unit_price: price || null,    // 👈\n      currency: currency || null,\n      region,\n      activation: activationSafe,\n      raw_line: mainLine,\n    });\n  }\n}\n\n// ============================\n//   РЕЗУЛЬТАТ\n// ============================\n\nreturn [\n  {\n    json: {\n      lot_id: lotId,\n      positions,\n    },\n  },\n];\n"
+      },
+      "id": "54a63420-0cce-4383-ada5-2c5ea6461f70",
+      "name": "Function: Parse lines → positions1",
+      "type": "n8n-nodes-base.function",
+      "typeVersion": 1,
+      "position": [
+        -208,
+        880
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "upsert",
+        "schema": {
+          "__rl": true,
+          "mode": "list",
+          "value": "public"
+        },
+        "table": {
+          "__rl": true,
+          "value": "lots",
+          "mode": "list",
+          "cachedResultName": "lots"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "supplier_id": "={{ $json.supplier_id }}",
+            "chat_id": "={{ $json.chat_id }}",
+            "content_hash": "={{ $json.content_hash }}",
+            "raw_text": "={{ $json.raw_text }}"
+          },
+          "matchingColumns": [
+            "supplier_id",
+            "content_hash"
+          ],
+          "schema": [
+            {
+              "id": "id",
+              "displayName": "id",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": true
+            },
+            {
+              "id": "supplier_id",
+              "displayName": "supplier_id",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "received_at",
+              "displayName": "received_at",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "dateTime",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "source_message_id",
+              "displayName": "source_message_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "raw_text",
+              "displayName": "raw_text",
+              "required": true,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "currency",
+              "displayName": "currency",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            },
+            {
+              "id": "content_hash",
+              "displayName": "content_hash",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "chat_id",
+              "displayName": "chat_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": false
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -496,
+        880
+      ],
+      "id": "cba53f59-c9ce-4ee1-aa2d-8b55a40c5496",
+      "name": "Insert or update rows in a table",
+      "credentials": {
+        "postgres": {
+          "id": "qWcNne4vV2K492T1",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.deepseek.com/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "deepSeekApi",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\nJSON.stringify({\n  model: \"deepseek-chat\",\n  messages: [\n    {\n      role: \"user\",\n      content: $json.ai_prompt\n    }\n  ]\n})\n}}\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1008,
+        688
+      ],
+      "id": "f1d1371d-5651-4eed-9755-0d299f9bbfd7",
+      "name": "HTTP Request",
+      "credentials": {
+        "deepSeekApi": {
+          "id": "0G4nJwRqTISoQMsm",
+          "name": "DeepSeek account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Ответы от DeepSeek (эта нода стоит сразу после HTTP Request)\nconst aiItems = $input.all();               // по одному ответу на каждую позицию\n\n// Исходные позиции из ноды \"Save original_pos\"\nconst origItems = $items('Save original_pos');\n\nconst out = [];\n\nfor (let i = 0; i < origItems.length; i++) {\n  const origJson = origItems[i].json;\n  const body = aiItems[i]?.json;\n\n  // В зависимости от того, как устроена Save original_pos:\n  // либо данные лежат прямо в json, либо в json.original_pos\n  const origPos = origJson.original_pos ?? origJson;\n\n  // Достаём lot_id отсюда\n  const lotId = origPos.lot_id;\n\n  // 1) достаём текст из ответа ИИ\n  let content = '';\n  try {\n    content = body.choices[0].message.content || '';\n  } catch (e) {\n    content = '';\n  }\n\n  // 2) пытаемся распарсить JSON из content\n  let aiPositions = [];\n  if (content) {\n    try {\n      const parsed = JSON.parse(content);\n      if (Array.isArray(parsed)) {\n        aiPositions = parsed;\n      } else if (parsed && typeof parsed === 'object') {\n        aiPositions = [parsed];\n      }\n    } catch (e) {\n      aiPositions = [];\n    }\n  }\n\n  // Базовые поля, которые должны попасть в каждую строку positions\n  const base = {\n    lot_id: lotId,          // <-- ОБЯЗАТЕЛЬНО\n    brand: origPos.brand,\n    model: origPos.model,\n    capacity_gb: origPos.capacity_gb,\n    color: origPos.color,\n    region: origPos.region,\n    activation: origPos.activation,\n    quantity: origPos.quantity,\n    unit_price: origPos.unit_price,\n    currency: origPos.currency,\n    // если нужно — сюда же можно протащить extras, chat_id, message_id и т.п.\n  };\n\n  if (aiPositions.length > 0) {\n    // ✅ ИИ дал результат — используем только его значения поверх base\n    for (const p of aiPositions) {\n      out.push({\n        json: {\n          ...base,\n          ...p,   // перезапишет brand/model/и т.п., если ИИ их исправил\n        },\n      });\n    }\n  } else {\n    // ❌ ИИ не помог — сохраняем исходную позицию\n    out.push({\n      json: base,\n    });\n  }\n}\n\nreturn out;\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1216,
+        688
+      ],
+      "id": "cb9c6f38-9d9c-4d30-b022-9a26566562d7",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "positions",
+        "options": {}
+      },
+      "id": "d7601fde-d8cc-4428-baf2-aa96965aa07a",
+      "name": "Split positions",
+      "type": "n8n-nodes-base.itemLists",
+      "typeVersion": 1,
+      "position": [
+        208,
+        848
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "89076e80-c0fa-494a-9023-8d47f2931831",
+              "leftValue": "={{ $json.extras.needs_ai }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        848
+      ],
+      "id": "76747be7-1b21-4b23-b35e-e51817b44344",
+      "name": "AI Help need?"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return {\n  json: {\n    original_pos: $json,              // вся позиция\n    ai_prompt: $json.extras.ai_prompt // подготовленный промпт\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        736,
+        688
+      ],
+      "id": "001625da-bbf5-44ac-b154-5603fc77ceab",
+      "name": "Save original_pos"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "wa-incoming",
+        "options": {}
+      },
+      "id": "4e3ef245-2c23-4865-af5a-74e53c541255",
+      "name": "Вебхук",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -1824,
+        752
+      ],
+      "webhookId": "32d529c6-80e1-4672-8939-e63c0a3978b0"
+    },
+    {
+      "parameters": {
+        "jsCode": "// FNV-1a 64-bit (hex)\nfunction fnv1a64Hex(str) {\n  let h1 = 0xcbf29ce4, h2 = 0x84222325; // 64-bit split\n  for (let i = 0; i < str.length; i++) {\n    const c = str.charCodeAt(i);\n    h1 ^= c; h2 ^= c;\n    const t1 = (h1 * 0x1b3) >>> 0;\n    const t2 = (h2 * 0x1b3) >>> 0;\n    h2 = (t2 + ((t1 / 0x100000000) >>> 0)) >>> 0;\n    h1 = t1 >>> 0;\n  }\n  const hi = ('00000000' + h2.toString(16)).slice(-8);\n  const lo = ('00000000' + h1.toString(16)).slice(-8);\n  return hi + lo;\n}\n\nconst supplier_id = $json.supplier_id;\nconst text = ($json.raw_text || '').toString();\n\nif (!supplier_id || !text) {\n  throw new Error('Missing supplier_id or raw_text for lot');\n}\n\nconst norm = text.toLowerCase().replace(/\\s+/g, ' ').trim();\nconst content_hash = fnv1a64Hex(`${supplier_id}|${norm}`);\n\nreturn [{\n  json: {\n    ...$json,\n    content_hash,       // есть\n  },\n}];\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -768,
+        880
+      ],
+      "id": "a1ade43f-0ca4-4250-95aa-754f92c80429",
+      "name": "Code in JavaScript1"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Function: Extract chatId & text": {
+      "main": [
+        [
+          {
+            "node": "Postgres: Find supplier by whatsapp_id",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres: Find supplier by whatsapp_id": {
+      "main": [
+        [
+          {
+            "node": "IF: supplier not found",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF: supplier not found": {
+      "main": [
+        [
+          {
+            "node": "NoOp (unknown supplier)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Postgres: Insert positions (batch)": {
+      "main": [
+        []
+      ]
+    },
+    "Function: Parse lines → positions1": {
+      "main": [
+        [
+          {
+            "node": "Split positions",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert or update rows in a table": {
+      "main": [
+        [
+          {
+            "node": "Function: Parse lines → positions1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Postgres: Insert positions (batch)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split positions": {
+      "main": [
+        [
+          {
+            "node": "AI Help need?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Help need?": {
+      "main": [
+        [
+          {
+            "node": "Save original_pos",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Postgres: Insert positions (batch)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save original_pos": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Вебхук": {
+      "main": [
+        [
+          {
+            "node": "Function: Extract chatId & text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Insert or update rows in a table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "a1682da9-d54b-4a87-a337-7803216e5fd6",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "8f79af3387dc507deedc10ee0a5416724cb13a4d3814c3c200f6804c3165ac1c"
+  },
+  "id": "iSG0hPtQlb7SQw7T",
+  "tags": [
+    {
+      "createdAt": "2025-11-14T22:16:11.455Z",
+      "updatedAt": "2025-11-14T22:16:11.455Z",
+      "id": "K1ZbdvmDlFVyEtDO",
+      "name": "Есть помощь AI"
+    }
+  ]
+}

@@ -1,0 +1,448 @@
+{
+  "name": "UI",
+  "nodes": [
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  l.id,\n  l.supplier_id,\n  l.status,\n  l.raw_text,\n  l.received_at,\n  COALESCE(s.name, '') AS supplier_name,\n  s.whatsapp_id        AS supplier_whatsapp_id,\n  json_agg(\n    json_build_object(\n      'brand',       p.brand,\n      'model',       p.model,\n      'capacity_gb', p.capacity_gb,\n      'color',       p.color,\n      'region',      p.region,\n      'activation',  p.activation,\n      'quantity',    p.quantity,\n      'unit_price',  p.unit_price,\n      'currency',    p.currency\n    )\n  ) AS positions\nFROM lots l\nJOIN positions p ON p.lot_id = l.id\nLEFT JOIN suppliers s ON s.id = l.supplier_id\nWHERE l.status = 'new'\nGROUP BY\n  l.id,\n  l.supplier_id,\n  l.status,\n  l.raw_text,\n  l.received_at,\n  s.name,\n  s.whatsapp_id\nORDER BY l.received_at DESC;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        192,
+        -64
+      ],
+      "id": "1b1aabed-c4e2-4497-90ac-bf3841fbeb37",
+      "name": "Execute a SQL query",
+      "credentials": {
+        "postgres": {
+          "id": "qWcNne4vV2K492T1",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "/lots/accept",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -16,
+        224
+      ],
+      "id": "4717876a-74c1-43fe-b2d7-aa33089b4e45",
+      "name": "Webhook1",
+      "webhookId": "60a47bf5-3373-443a-bde6-567036922ca2"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  l.id,\n  l.supplier_id,\n  l.status,\n  l.raw_text,\n  l.received_at,\n  COALESCE(s.name, '') AS supplier_name,\n  jsonb_agg(\n    DISTINCT jsonb_build_object(\n      'brand',       p.brand,\n      'model',       p.model,\n      'capacity_gb', p.capacity_gb,\n      'color',       p.color,\n      'region',      p.region,\n      'activation',  p.activation,\n      'quantity',    p.quantity,\n      'unit_price',  p.unit_price,\n      'currency',    p.currency\n    )\n  )::json AS positions\nFROM lots l\nJOIN positions p ON p.lot_id = l.id\nLEFT JOIN suppliers s ON s.id = l.supplier_id\nWHERE l.id = {{$json.body.lot_id}}\nGROUP BY l.id, l.supplier_id, l.status, l.raw_text, l.received_at, s.name;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        192,
+        224
+      ],
+      "id": "4aaeb63e-7283-4d72-ad9b-f35ae6168abf",
+      "name": "Execute a SQL query1",
+      "credentials": {
+        "postgres": {
+          "id": "qWcNne4vV2K492T1",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "path": "lots",
+        "responseMode": "lastNode",
+        "responseData": "allEntries",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -16,
+        -64
+      ],
+      "id": "4621b2d0-e55e-4fae-b41c-02917bd6c578",
+      "name": "Отрисовка лотов",
+      "webhookId": "e09174d9-74e7-41db-9f9e-76eb696d1b50"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.deepseek.com/chat/completions",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "deepSeekApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\nJSON.stringify({\n  model: \"deepseek-chat\",\n  messages: [\n    {\n      role: \"user\",\n      content: $json.ai_prompt\n    }\n  ]\n})\n}}\n",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        592,
+        224
+      ],
+      "id": "8a9f591f-2fa8-44df-9060-e37d0e8d52db",
+      "name": "HTTP Request",
+      "credentials": {
+        "deepSeekApi": {
+          "id": "0G4nJwRqTISoQMsm",
+          "name": "DeepSeek account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Берём первый входящий item от HTTP Request\nconst first = items[0];\nconst content = first.json.choices[0].message.content;\n\nreturn {\n  json: {\n    text: content,\n    lot_id: $node[\"Function\"].json.lot_id\n  }\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        800,
+        224
+      ],
+      "id": "25139e23-fd5f-4dae-9c62-c098d4add627",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// ГЛУБОКАЯ КОПИЯ, чтобы не мутировать входящий JSON\nconst lot = JSON.parse(JSON.stringify($json));\n\nconst marginPercent = Number($node[\"Webhook1\"].json.body.margin_percent || 0);\nconst margin = marginPercent / 100;\n\nconst positions = (lot.positions || []).map(p => {\n  const base = Number(p.unit_price || 0);\n  const priceWithMargin = base ? Math.round(base * (1 + margin)) : null;\n  return {\n    ...p,\n    price_with_margin: priceWithMargin\n  };\n});\n\n// промпт для DeepSeek\nconst prompt =\n`Ты составляешь прайс-лист для WhatsApp/Telegram чата.\n\nМаржа: ${marginPercent}%\n\nСписок позиций (JSON):\n${JSON.stringify(positions, null, 2)}\n\nСделай аккуратный список на русском в человеческом виде.\nДля каждой позиции используй цену с маржей (price_with_margin), базовую цену не показываешь.\nКаждую позицию полностью в одну строчку соблюдая пробелы.\nСлова UNKNOWN показывать не надо.\nВерни ТОЛЬКО текст сообщения без пояснений и JSON.`;\n\nreturn {\n  lot_id: lot.id,\n  margin_percent: marginPercent,\n  positions,\n  ai_prompt: prompt\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        384,
+        224
+      ],
+      "id": "2a2ca057-db9c-40a2-81a9-88571c1b420a",
+      "name": "Function"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE lots\nSET status = 'sent'\nWHERE id = $1\nRETURNING id, status;\n",
+        "options": {
+          "queryReplacement": "=={{ $json.lot_id }}\n\n"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        992,
+        400
+      ],
+      "id": "84374ca4-fbd4-470b-9d85-ab8099a5f943",
+      "name": "Update status",
+      "credentials": {
+        "postgres": {
+          "id": "qWcNne4vV2K492T1",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return {\n  ok: true,\n  lot_id: $json.id,\n  status: $json.status\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1232,
+        400
+      ],
+      "id": "d701a8d8-0896-49b4-8f33-9a465602f0bb",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "/lots/reject",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -192,
+        512
+      ],
+      "id": "6a1ea54a-35b2-4062-b8b1-c2f0b85caf42",
+      "name": "Webhook",
+      "webhookId": "0564c6a5-c456-4eb9-b3d7-31724c13e164"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE lots\nSET status = 'rejected'\nWHERE id = {{$json.body.lot_id}}\nRETURNING id, status;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        16,
+        512
+      ],
+      "id": "23a41d4b-cb8c-4f28-a176-3a6164fadce4",
+      "name": "Execute a SQL query2",
+      "credentials": {
+        "postgres": {
+          "id": "qWcNne4vV2K492T1",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "return {\n  ok: true,\n  lot_id: $json.id,\n  status: $json.status\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        208,
+        512
+      ],
+      "id": "34f7241b-f644-4b08-96c5-5d4a44c260c7",
+      "name": "Code in JavaScript2"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.green-api.com/waInstance1105377309/sendMessage/3ad102f797014c57b3bcdde0d375900199b0cbcd179140a99f",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "chatId",
+              "value": "={{ $json.chatId }}"
+            },
+            {
+              "name": "message",
+              "value": "={{ $json.message }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1232,
+        224
+      ],
+      "id": "24bd582b-da87-4f5e-bdf5-f29c2032b6f1",
+      "name": "HTTP Request1"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Список chatId всех групп WhatsApp, куда надо отправить\nconst chatIds = [\n  \"120363422761180060@g.us\"\n  // добавь сюда остальные группы\n];\n\nconst text = $json.text;      // текст из DeepSeek\nconst lotId = $json.lot_id;   // чтобы не потерять id лота\n\n// Возвращаем по item'у на каждую группу\nreturn chatIds.map(id => ({\n  json: {\n    chatId: id,\n    message: text,\n    lot_id: lotId\n  }\n}));\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        992,
+        224
+      ],
+      "id": "d3f086b9-1e9b-44ac-b596-605c5f0bf00c",
+      "name": "Multiple groups"
+    },
+    {
+      "parameters": {
+        "content": "# Отмена лота",
+        "height": 288,
+        "width": 896
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -272,
+        416
+      ],
+      "typeVersion": 1,
+      "id": "eb41026f-6534-49de-81ca-4a9a17390647",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "content": "# Маржа и отправка",
+        "height": 208,
+        "width": 2032
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -96,
+        160
+      ],
+      "typeVersion": 1,
+      "id": "159fd2b7-6772-42f1-9f31-56187eb5115e",
+      "name": "Sticky Note1"
+    },
+    {
+      "parameters": {
+        "content": "# Лот на страницу",
+        "height": 192,
+        "width": 768
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -320,
+        -96
+      ],
+      "typeVersion": 1,
+      "id": "d700c76b-11b1-4980-8e3a-6cf1bce06ce2",
+      "name": "Sticky Note2"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook1": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Отрисовка лотов": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query1": {
+      "main": [
+        [
+          {
+            "node": "Function",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Function": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update status": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query2": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Multiple groups",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Update status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Multiple groups": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request1": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "7e697527-5060-4432-90e5-a2516c31ebb5",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "8f79af3387dc507deedc10ee0a5416724cb13a4d3814c3c200f6804c3165ac1c"
+  },
+  "id": "XYCRAr5YHvRxzpRJ",
+  "tags": []
+}

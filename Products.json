@@ -1,0 +1,255 @@
+{
+  "name": "Products",
+  "nodes": [
+    {
+      "parameters": {
+        "path": "items",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -272,
+        -32
+      ],
+      "id": "9cbc6c5a-bc71-4381-ad87-219b1f073ba0",
+      "name": "Items UI",
+      "webhookId": "33da643f-2250-4071-97de-b1ec28bb5cf6"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n  i.id,\n  i.sku,\n  i.name,\n  i.model_name,\n  b.name AS brand,\n  c.name AS category,\n  i.capacity_gb,\n  col.name AS color,\n  r.code AS region,\n  i.activation,\n  i.is_active,\n  i.created_at,\n  i.updated_at\nFROM items i\nLEFT JOIN brands b        ON b.id = i.brand_id\nLEFT JOIN item_categories c ON c.id = i.category_id\nLEFT JOIN colors col      ON col.id = i.color_id\nLEFT JOIN regions r       ON r.id = i.region_id\nORDER BY i.name;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -64,
+        -32
+      ],
+      "id": "0434b1ea-abdb-4d0e-b270-b51e0b952c0e",
+      "name": "Execute a SQL query3",
+      "credentials": {
+        "postgres": {
+          "id": "qWcNne4vV2K492T1",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "allIncomingItems",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        144,
+        -32
+      ],
+      "id": "6a897360-a695-4725-9acc-800bf4710aec",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "item-create",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -288,
+        272
+      ],
+      "id": "421277b3-6252-4a81-9672-85707eabbb78",
+      "name": "Webhook",
+      "webhookId": "baf1c4c6-0814-438b-88fe-4e2e3753b69e"
+    },
+    {
+      "parameters": {
+        "content": "# Позиции товаров",
+        "height": 256,
+        "width": 992
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -512,
+        -96
+      ],
+      "typeVersion": 1,
+      "id": "193ed298-afc6-467e-b2e9-cfc6108d444e",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH b AS (\n  INSERT INTO brands (name)\n  VALUES ('{{$json[\"body\"][\"brand\"] || \"\"}}')\n  ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name\n  RETURNING id\n),\nc AS (\n  INSERT INTO item_categories (name)\n  VALUES ('{{$json[\"body\"][\"category\"] || \"\"}}')\n  ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name\n  RETURNING id\n),\ncol AS (\n  INSERT INTO colors (name)\n  VALUES ('{{$json[\"body\"][\"color\"] || \"\"}}')\n  ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name\n  RETURNING id\n),\nr AS (\n  INSERT INTO regions (code, name)\n  VALUES (\n    '{{$json[\"body\"][\"region\"] || \"UNKNOWN\"}}',\n    '{{$json[\"body\"][\"region\"] || \"UNKNOWN\"}}'\n  )\n  ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name\n  RETURNING id\n)\nINSERT INTO items (\n  sku,\n  name,\n  brand_id,\n  model_name,\n  category_id,\n  capacity_gb,\n  color_id,\n  region_id,\n  activation,\n  is_active,\n  description\n)\nSELECT\n  '{{$json[\"body\"][\"sku\"] || \"\"}}',\n  '{{$json[\"body\"][\"name\"] || \"\"}}',\n  b.id,\n  '{{$json[\"body\"][\"model_name\"] || \"\"}}',\n  c.id,\n  {{ $json[\"body\"][\"capacity_gb\"] ?? 'NULL' }},\n  col.id,\n  r.id,\n  '{{$json[\"body\"][\"activation\"] || \"unknown\"}}',\n  {{ $json[\"body\"][\"is_active\"] ? 'true' : 'false' }},\n  '{{$json[\"body\"][\"description\"] || \"\"}}'\nFROM b, c, col, r\nRETURNING id;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -80,
+        272
+      ],
+      "id": "e6c6dad9-e308-4242-aec5-051aa9565c7e",
+      "name": "Execute a SQL query",
+      "credentials": {
+        "postgres": {
+          "id": "qWcNne4vV2K492T1",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "allIncomingItems",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        128,
+        272
+      ],
+      "id": "8e62a240-515c-4366-9ce1-59d6dcdcddd7",
+      "name": "Respond to Webhook1"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "item-update",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -288,
+        528
+      ],
+      "id": "8feec99c-498e-47ac-ac27-1ae561ef6e11",
+      "name": "Webhook1",
+      "webhookId": "baf1c4c6-0814-438b-88fe-4e2e3753b69e"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH b AS (\n  INSERT INTO brands (name)\n  VALUES ('{{$json[\"body\"][\"brand\"] || \"\"}}')\n  ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name\n  RETURNING id\n),\nc AS (\n  INSERT INTO item_categories (name)\n  VALUES ('{{$json[\"body\"][\"category\"] || \"\"}}')\n  ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name\n  RETURNING id\n),\ncol AS (\n  INSERT INTO colors (name)\n  VALUES ('{{$json[\"body\"][\"color\"] || \"\"}}')\n  ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name\n  RETURNING id\n),\nr AS (\n  INSERT INTO regions (code, name)\n  VALUES (\n    '{{$json[\"body\"][\"region\"] || \"UNKNOWN\"}}',\n    '{{$json[\"body\"][\"region\"] || \"UNKNOWN\"}}'\n  )\n  ON CONFLICT (code) DO UPDATE SET name = EXCLUDED.name\n  RETURNING id\n)\nUPDATE items\nSET\n  sku         = '{{$json[\"body\"][\"sku\"] || \"\"}}',\n  name        = '{{$json[\"body\"][\"name\"] || \"\"}}',\n  brand_id    = b.id,\n  model_name  = '{{$json[\"body\"][\"model_name\"] || \"\"}}',\n  category_id = c.id,\n  capacity_gb = {{ $json[\"body\"][\"capacity_gb\"] ?? 'NULL' }},\n  color_id    = col.id,\n  region_id   = r.id,\n  activation  = '{{$json[\"body\"][\"activation\"] || \"unknown\"}}',\n  is_active   = {{ $json[\"body\"][\"is_active\"] ? 'true' : 'false' }},\n  description = '{{$json[\"body\"][\"description\"] || \"\"}}',\n  updated_at  = NOW()\nFROM b, c, col, r\nWHERE items.id = {{ $json[\"body\"][\"id\"] }}\nRETURNING items.id;\n",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        -80,
+        528
+      ],
+      "id": "d8dd8bc4-802c-4d1a-969a-049c7670ce44",
+      "name": "Execute a SQL query1",
+      "credentials": {
+        "postgres": {
+          "id": "qWcNne4vV2K492T1",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "allIncomingItems",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        128,
+        528
+      ],
+      "id": "65ebd78a-e712-4316-987a-780e53fef512",
+      "name": "Respond to Webhook2"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Items UI": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query3": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook1": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query1": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "e4fdac8b-911c-4aa9-a40c-bab2b23617f4",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "8f79af3387dc507deedc10ee0a5416724cb13a4d3814c3c200f6804c3165ac1c"
+  },
+  "id": "PoKc4fDmYDBNv7xy",
+  "tags": []
+}
